@@ -1,0 +1,240 @@
+
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AS Anne Marie Martel</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+body{font-family:Arial,sans-serif;background:#f1f5f9;color:#172554;margin:0}
+header{background:#173b70;color:white;text-align:center;padding:30px 12px}
+main{max-width:700px;margin:25px auto;padding:0 12px}
+.card{background:white;padding:22px;border-radius:14px;margin-bottom:20px;box-shadow:0 3px 12px #0001}
+h2{color:#173b70}
+input{box-sizing:border-box;width:100%;padding:12px;margin:7px 0 15px;border:1px solid #bbb;border-radius:7px;font-size:16px}
+button{background:#1d4e89;color:white;border:0;border-radius:7px;padding:12px 17px;margin:5px 2px;font-size:15px}
+.danger{background:#b42318}
+.sport{display:flex;gap:10px;padding:10px;border-bottom:1px solid #ddd}
+.sport input{width:auto;margin:0}
+.item{padding:12px 0;border-bottom:1px solid #ddd}
+.msg{padding:10px;margin:10px 0;background:#e0f2fe;border-radius:7px}
+#admin{display:none}
+footer{text-align:center;padding:20px;color:#667}
+</style>
+</head>
+<body>
+<header>
+<h1>AS Anne Marie Martel</h1>
+<p>Association sportive du lycée</p>
+</header>
+<main>
+<section class="card">
+<h2>Inscription des élèves</h2>
+<p>Choisis une ou plusieurs disciplines.</p>
+<form id="studentForm">
+<label>Nom et prénom</label>
+<input id="studentName" required maxlength="120">
+<label>Classe</label>
+<input id="studentClass" required maxlength="30">
+<label>Adresse e-mail</label>
+<input id="studentEmail" type="email" required maxlength="254">
+<label>Téléphone (facultatif)</label>
+<input id="studentPhone" type="tel" maxlength="30">
+<h3>Disciplines disponibles</h3>
+<div id="sports">Chargement...</div>
+<button type="submit">Valider mon inscription</button>
+<div id="studentMsg" class="msg"></div>
+</form>
+</section>
+
+<section class="card">
+<h2>Espace administrateur</h2>
+<div id="login">
+<p>Connexion réservée aux administrateurs.</p>
+<form id="loginForm">
+<label>Adresse e-mail</label>
+<input id="email" type="email" required>
+<label>Mot de passe</label>
+<input id="password" type="password" required>
+<button type="submit">Se connecter</button>
+</form>
+</div>
+
+<div id="admin">
+<p>Tu es connecté à l'espace administrateur.</p>
+<button id="logout">Déconnexion</button>
+<h3>Ajouter une discipline</h3>
+<form id="addForm">
+<input id="newSport" placeholder="Nom de la discipline" required>
+<button>Ajouter</button>
+</form>
+<h3>Disciplines</h3>
+<div id="manageSports"></div>
+<h3>Inscriptions des élèves</h3>
+<button id="refresh">Actualiser</button>
+<button id="export">Exporter en CSV</button>
+<div id="registrations">Chargement...</div>
+</div>
+<div id="adminMsg" class="msg"></div>
+</section>
+</main>
+<footer>AS Anne Marie Martel</footer>
+
+<script>
+// REMPLACE LES DEUX VALEURS CI-DESSOUS
+const SUPABASE_URL = "https://wazalpxucdijecvysbvn.supabase.co";
+const SUPABASE_KEY = "sb_publishable_7a6BmAIeko-fC1svnET4Pw_vsfkZQyu";
+
+const db = window.supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
+let exportRows=[];
+
+function msg(id,text){
+ document.getElementById(id).textContent=text;
+}
+
+async function loadSports(){
+ const area=document.getElementById("sports");
+ const {data,error}=await db.from("disciplines").select("id,name").order("name");
+ if(error){area.textContent="Erreur de chargement.";return;}
+ area.innerHTML="";
+ if(!data.length){area.textContent="Aucune discipline proposée pour le moment.";return;}
+ data.forEach(s=>{
+  const label=document.createElement("label");
+  label.className="sport";
+  const cb=document.createElement("input");
+  cb.type="checkbox";cb.name="sports";cb.value=s.id;
+  const span=document.createElement("span");
+  span.textContent=s.name;
+  label.append(cb,span);area.append(label);
+ });
+}
+
+document.getElementById("studentForm").addEventListener("submit",async e=>{
+ e.preventDefault();
+ const ids=Array.from(document.querySelectorAll('input[name="sports"]:checked')).map(x=>Number(x.value));
+ if(!ids.length){msg("studentMsg","Choisis au moins une discipline.");return;}
+ const {error}=await db.rpc("submit_registration",{
+  p_student_name:document.getElementById("studentName").value.trim(),
+  p_student_class:document.getElementById("studentClass").value.trim(),
+  p_email:document.getElementById("studentEmail").value.trim(),
+  p_phone:document.getElementById("studentPhone").value.trim(),
+  p_discipline_ids:ids
+ });
+ if(error){console.error("ERREUR INSCRIPTION :", error); msg("studentMsg","Erreur technique : "+error.message);}
+ else{
+  msg("studentMsg","Inscription enregistrée avec succès !");
+  e.target.reset();
+ }
+});
+
+async function checkAdmin(user){
+ const {data,error}=await db.from("admin_users").select("user_id").eq("user_id",user.id).maybeSingle();
+ if(error||!data){await db.auth.signOut();msg("adminMsg","Ce compte n'a pas les droits administrateur.");return;}
+ document.getElementById("login").style.display="none";
+ document.getElementById("admin").style.display="block";
+ await loadManageSports();
+ await loadRegistrations();
+}
+
+document.getElementById("loginForm").addEventListener("submit",async e=>{
+ e.preventDefault();
+ const {data,error}=await db.auth.signInWithPassword({
+  email:document.getElementById("email").value,
+  password:document.getElementById("password").value
+ });
+ if(error){msg("adminMsg","Connexion impossible. Vérifie tes identifiants.");return;}
+ await checkAdmin(data.user);
+});
+
+document.getElementById("logout").addEventListener("click",async()=>{
+ await db.auth.signOut();
+ document.getElementById("admin").style.display="none";
+ document.getElementById("login").style.display="block";
+});
+
+async function loadManageSports(){
+ const area=document.getElementById("manageSports");
+ const {data,error}=await db.from("disciplines").select("*").order("name");
+ if(error){area.textContent="Erreur de chargement.";return;}
+ area.innerHTML="";
+ data.forEach(s=>{
+  const div=document.createElement("div");div.className="item";
+  const name=document.createElement("span");name.textContent=s.name+" ";
+  const btn=document.createElement("button");btn.className="danger";btn.textContent="Supprimer";
+  btn.onclick=async()=>{
+   if(!confirm("Supprimer "+s.name+" ?"))return;
+   const {error}=await db.from("disciplines").delete().eq("id",s.id);
+   if(error){msg("adminMsg","Suppression impossible.");return;}
+   await loadSports();await loadManageSports();
+  };
+  div.append(name,btn);area.append(div);
+ });
+}
+
+document.getElementById("addForm").addEventListener("submit",async e=>{
+ e.preventDefault();
+ const name=document.getElementById("newSport").value.trim();
+ const {error}=await db.from("disciplines").insert({name});
+ if(error){msg("adminMsg","Ajout impossible : cette discipline existe peut-être déjà.");return;}
+ document.getElementById("newSport").value="";
+ msg("adminMsg","Discipline ajoutée.");
+ await loadSports();await loadManageSports();
+});
+
+async function loadRegistrations(){
+ const area=document.getElementById("registrations");
+ area.textContent="Chargement...";
+ const [r,j,d]=await Promise.all([
+  db.from("registrations").select("*").order("created_at",{ascending:false}),
+  db.from("registration_disciplines").select("*"),
+  db.from("disciplines").select("*")
+ ]);
+ if(r.error||j.error||d.error){area.textContent="Erreur de chargement des inscriptions.";return;}
+ const names={};d.data.forEach(x=>names[x.id]=x.name);
+ const links={};
+ j.data.forEach(x=>{
+  if(!links[x.registration_id])links[x.registration_id]=[];
+  if(names[x.discipline_id])links[x.registration_id].push(names[x.discipline_id]);
+ });
+ exportRows=r.data.map(x=>({...x,sports:(links[x.id]||[]).join(", ")}));
+ area.innerHTML="";
+ if(!exportRows.length){area.textContent="Aucune inscription.";return;}
+ exportRows.forEach(x=>{
+  const div=document.createElement("div");div.className="item";
+  const title=document.createElement("strong");
+  title.textContent=x.student_name+" — "+x.student_class;
+  const info=document.createElement("p");
+  info.textContent=x.email+" | "+(x.phone||"Pas de téléphone");
+  const sports=document.createElement("p");sports.textContent="Disciplines : "+x.sports;
+  const btn=document.createElement("button");btn.className="danger";btn.textContent="Supprimer l'inscription";
+  btn.onclick=async()=>{
+   if(!confirm("Supprimer cette inscription ?"))return;
+   const {error}=await db.from("registrations").delete().eq("id",x.id);
+   if(error){msg("adminMsg","Suppression impossible.");return;}
+   await loadRegistrations();
+  };
+  div.append(title,info,sports,btn);area.append(div);
+ });
+}
+
+document.getElementById("refresh").onclick=loadRegistrations;
+
+document.getElementById("export").onclick=()=>{
+ const rows=[["Nom","Classe","E-mail","Téléphone","Disciplines","Date"]];
+ exportRows.forEach(x=>rows.push([x.student_name,x.student_class,x.email,x.phone||"",x.sports,x.created_at]));
+ const csv="\uFEFF"+rows.map(r=>r.map(v=>'"'+String(v??"").replace(/"/g,'""')+'"').join(";")).join("\n");
+ const url=URL.createObjectURL(new Blob([csv],{type:"text/csv;charset=utf-8"}));
+ const a=document.createElement("a");a.href=url;a.download="inscriptions-AS-Anne-Marie-Martel.csv";a.click();
+ URL.revokeObjectURL(url);
+};
+
+async function start(){
+ await loadSports();
+ const {data}=await db.auth.getSession();
+ if(data.session)await checkAdmin(data.session.user);
+}
+start();
+</script>
+</body>
+</html>
